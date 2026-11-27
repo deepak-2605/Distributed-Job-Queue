@@ -1,0 +1,176 @@
+syntax = "proto3";
+
+package jobqueue.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// JobQueueService is a distributed job queue with at-least-once delivery.
+//
+// A worker leases jobs for a visibility timeout. Every lease bumps the job's
+// lease_token (a fencing token); Ack, Nack and ExtendLease must present the
+// current token. A worker whose lease expired and was handed to someone else
+// gets FAILED_PRECONDITION, so two workers can never both complete a job.
+//
+// Errors:
+//   INVALID_ARGUMENT     a bad queue name, payload, or limit
+//   NOT_FOUND            the job does not exist (or its retention expired)
+//   FAILED_PRECONDITION  the lease token is stale or the job is not active
+service JobQueueService {
+  // Enqueue adds a job. With an idempotency_key, retrying the same request
+  // returns the original job_id instead of creating a second job.
+  rpc Enqueue(EnqueueRequest) returns (EnqueueResponse);
+
+  // Lease hands out up to max_jobs jobs. If none is ready it waits up to
+  // `wait` for one (long polling) before returning an empty list.
+  rpc Lease(LeaseRequest) returns (LeaseResponse);
+
+  // ExtendLease pushes the lease deadline out; workers call it as a heartbeat.
+  rpc ExtendLease(ExtendLeaseRequest) returns (ExtendLeaseResponse);
+
+  // Ack marks a leased job done.
+  rpc Ack(AckRequest) returns (AckResponse);
+
+  // Nack reports a failure. The job retries after a backoff, or moves to the
+  // dead-letter queue once it has used max_attempts.
+  rpc Nack(NackRequest) returns (NackResponse);
+
+  // GetJob returns a job's current state.
+  rpc GetJob(GetJobRequest) returns (GetJobResponse);
+
+  // QueueStats returns job counts for a queue.
+  rpc QueueStats(QueueStatsRequest) returns (QueueStatsResponse);
+
+  // RequeueDead moves jobs from the dead-letter queue back to the queue with
+  // their attempts reset. An empty job_ids list requeues every dead job.
+  rpc RequeueDead(RequeueDeadRequest) returns (RequeueDeadResponse);
+}
+
+enum Priority {
+  PRIORITY_UNSPECIFIED = 0; // treated as NORMAL
+  PRIORITY_HIGH = 1;
+  PRIORITY_NORMAL = 2;
+  PRIORITY_LOW = 3;
+}
+
+enum JobState {
+  JOB_STATE_UNSPECIFIED = 0;
+  JOB_STATE_READY = 1;
+  JOB_STATE_DELAYED = 2; // waiting for run_at: scheduled, or backing off after a failure
+  JOB_STATE_ACTIVE = 3;  // leased by a worker
+  JOB_STATE_DONE = 4;
+  JOB_STATE_DEAD = 5;    // used all attempts; in the dead-letter queue
+}
+
+message Job {
+  string id = 1;
+  string queue = 2;
+  bytes payload = 3;
+  Priority priority = 4;
+  JobState state = 5;
+  int32 attempts = 6; // times leased so far
+  int32 max_attempts = 7;
+  int64 lease_token = 8; // current fencing token; 0 if never leased
+  string worker_id = 9;  // last worker to lease it
+  string last_error = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp run_at = 12;         // when it became or becomes runnable
+  google.protobuf.Timestamp lease_deadline = 13; // set while ACTIVE
+}
+
+message EnqueueRequest {
+  string queue = 1;
+  bytes payload = 2;
+  Priority priority = 3;
+  google.protobuf.Duration delay = 4; // run no earlier than now + delay
+  int32 max_attempts = 5;             // 0 means the server default (5)
+  string idempotency_key = 6;         // optional; dedupes producer retries for 24 h
+}
+
+message EnqueueResponse {
+  string job_id = 1;
+  bool duplicate = 2; // true if idempotency_key matched an existing job
+}
+
+message LeaseRequest {
+  string queue = 1;
+  string worker_id = 2;
+  int32 max_jobs = 3;                              // 0 means 1; at most 100
+  google.protobuf.Duration wait = 4;               // long-poll time; at most 30 s
+  google.protobuf.Duration visibility_timeout = 5; // 0 means 30 s
+}
+
+message LeasedJob {
+  Job job = 1;
+  int64 lease_token = 2;
+  google.protobuf.Timestamp lease_deadline = 3;
+}
+
+message LeaseResponse {
+  repeated LeasedJob jobs = 1;
+}
+
+message ExtendLeaseRequest {
+  string queue = 1;
+  string job_id = 2;
+  int64 lease_token = 3;
+  google.protobuf.Duration extend_by = 4; // new deadline = now + extend_by
+}
+
+message ExtendLeaseResponse {
+  google.protobuf.Timestamp lease_deadline = 1;
+}
+
+message AckRequest {
+  string queue = 1;
+  string job_id = 2;
+  int64 lease_token = 3;
+}
+
+message AckResponse {}
+
+message NackRequest {
+  string queue = 1;
+  string job_id = 2;
+  int64 lease_token = 3;
+  string error = 4;
+}
+
+message NackResponse {
+  JobState state = 1;                     // DELAYED (will retry) or DEAD
+  google.protobuf.Timestamp next_run_at = 2; // set when DELAYED
+}
+
+message GetJobRequest {
+  string queue = 1;
+  string job_id = 2;
+}
+
+message GetJobResponse {
+  Job job = 1;
+}
+
+message QueueStatsRequest {
+  string queue = 1;
+}
+
+message QueueStatsResponse {
+  int64 ready_high = 1;
+  int64 ready_normal = 2;
+  int64 ready_low = 3;
+  int64 delayed = 4;
+  int64 inflight = 5;
+  int64 dead = 6;
+  int64 done_total = 7;      // jobs acked since the queue was created
+  int64 retried_total = 8;   // failures that were scheduled for retry
+  int64 stale_rejected_total = 9; // Ack/Nack/Extend calls rejected for a stale token
+}
+
+message RequeueDeadRequest {
+  string queue = 1;
+  repeated string job_ids = 2;
+}
+
+message RequeueDeadResponse {
+  int64 requeued = 1;
+}

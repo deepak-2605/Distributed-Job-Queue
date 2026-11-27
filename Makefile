@@ -4,7 +4,7 @@ COMPOSE := $(DOCKER) compose -f deploy/compose/docker-compose.yml
 
 # Pinned tool versions, run through `go run` so nothing needs installing.
 BUF          := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
-GOVULNCHECK  := go run golang.org/x/vuln/cmd/govulncheck@v1.1.3
+GOVULNCHECK  := go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
 export REDIS_ADDR   ?= localhost:6379
 export DATABASE_URL ?= postgres://jq:jq@localhost:5432/jq?sslmode=disable
