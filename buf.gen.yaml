@@ -3,7 +3,7 @@ managed:
   enabled: true
   override:
     - file_option: go_package_prefix
-      value: github.com/deepak-2605/jobqueue/gen
+      value: github.com/deepak-2605/Distributed-Job-Queue/gen
 plugins:
   - remote: buf.build/protocolbuffers/go:v1.35.2
     out: gen

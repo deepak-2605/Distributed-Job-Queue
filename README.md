@@ -1,4 +1,4 @@
-# jobqueue
+# Distributed Job Queue
 
 A distributed job queue in Go. Producers enqueue jobs over gRPC, workers
 lease and run them, and Redis stores the queue. Delivery is at-least-once:
