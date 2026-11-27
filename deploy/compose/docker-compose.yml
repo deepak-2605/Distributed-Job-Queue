@@ -1,0 +1,35 @@
+# Local dev stack: Redis holds the queue, Postgres holds the demo worker's
+# effects ledger (week 2). Prometheus and Grafana join in week 3.
+name: jq
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    # AOF with fsync every second: a crash can lose up to ~1 s of writes.
+    # The design doc measures what that costs; see the plan, week 3.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports: ["6379:6379"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: jq
+      POSTGRES_PASSWORD: jq
+      POSTGRES_DB: jq
+    ports: ["5432:5432"]
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jq -d jq"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+volumes:
+  redis-data:
+  pg-data:
