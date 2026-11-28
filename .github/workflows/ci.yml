@@ -11,7 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     # Real Redis and Postgres: the Lua scripts must be tested on real Redis.
     services:
@@ -63,3 +63,18 @@ jobs:
       - name: test
         if: hashFiles('**/*.go') != ''
         run: go test -race -count=1 ./...
+
+      # The crash proof in miniature: 20k jobs while workers are killed,
+      # frozen and crash at failpoints, and the server is killed; the
+      # verifier must report 0 lost jobs and 0 duplicate effects.
+      - name: crash test (chaos smoke)
+        run: make chaos-smoke
+
+      - name: upload crash-test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-logs
+          path: .run/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -18,6 +18,9 @@ services:
 
   postgres:
     image: postgres:17-alpine
+    # The crash run starts ~10 workers with their own pools; the default
+    # limit of 100 connections is too tight.
+    command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_USER: jq
       POSTGRES_PASSWORD: jq

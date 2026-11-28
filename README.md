@@ -6,8 +6,8 @@ leases with fencing tokens reject stale workers, failed jobs retry with
 backoff, and exhausted jobs go to a dead-letter queue. Effects are made
 exactly-once with idempotent writes, and a verifier proves it under crashes.
 
-Status: week 1 of 5 done (core queue, gRPC API, CI). Next: the worker
-library and the crash-proof run with the verifier.
+Status: weeks 1-2 of 5 done (core queue, gRPC API, worker library, crash
+proof, CI). Next: Kubernetes, metrics and autoscaling.
 
 ## Quick start
 
@@ -27,6 +27,31 @@ make build                                # bin/server and bin/jq
 dead-letter queue; `jq requeue-dead` brings dead jobs back. `jq work
 -visibility 50ms -work-time 5ms` makes leases expire mid-batch to exercise
 the reaper and stale-token rejection.
+
+### The crash proof
+
+```
+make chaos          # 1M jobs, 10 workers, everything breaking, then the verifier
+make chaos-smoke    # 20k jobs, about 30 s; CI runs this on every push
+```
+
+`chaos/local.sh` starts a server and 10 demo workers, enqueues the jobs, and
+while the queue is busy keeps breaking things: `kill -9` on a random worker
+every 2-5 s, a worker frozen with `SIGSTOP` for longer than its lease (it
+wakes up as a zombie holding expired leases), `kill -9` on the server every
+45 s, workers crashing themselves at failpoints (after leasing, after the
+effect but before the ack, after the ack), and 1% of runs failing on
+purpose. Then `cmd/verify` checks the Postgres ledger:
+
+- every job id the server acknowledged to loadgen has an effect (nothing lost)
+- no effect exists for a job nobody enqueued (nothing invented)
+- each job's effect was applied once, though many jobs ran more than once
+- the queue is drained, with nothing dead
+
+The demo worker's "business effect" is a row in Postgres written in the same
+transaction as an attempt log, with `ON CONFLICT (job_id) DO NOTHING`, so a
+redelivered job is detected and applied once. Delivery is at-least-once;
+the effect is exactly-once because it is idempotent.
 
 Other targets: `make gen` (buf lint + generate), `make lint`, `make vuln`,
 `make redis-cli`, `make psql`, `make down` / `make down-clean`. Tools run
@@ -71,6 +96,14 @@ stateless.
 - **Clock.** Scripts use Redis `TIME`, never the server's clock.
 - **Long polling.** An empty Lease waits on a per-queue signal list that
   Enqueue pushes to, so idle workers don't spin.
+- **Worker library** (`internal/worker`). Leases only as many jobs as it has
+  free slots, extends each lease at a third of its length while the handler
+  runs, and cancels the handler's context if the lease is lost (the result
+  would be rejected anyway). On SIGTERM it stops leasing and lets running
+  jobs finish within a deadline. A handler panic becomes a nack.
+- **Producer retries.** loadgen gives every job an idempotency key, so a
+  retried Enqueue after a server crash returns the original job instead of
+  creating a duplicate.
 
 ## Week 1 results (laptop, local Redis)
 
@@ -86,10 +119,16 @@ stateless.
 proto/jobqueue/v1/   API contract
 gen/                 generated code, committed so `go build` needs no buf
 cmd/server/          gRPC server + reaper
+cmd/worker/          demo worker: idempotent Postgres effect, failpoints
+cmd/loadgen/         enqueues N jobs with idempotency keys, records the promises
+cmd/verify/          checks the ledger: nothing lost, nothing doubled, queue drained
 cmd/jq/              CLI: enqueue, work, stats, get, requeue-dead
 internal/store/      Redis store; Lua scripts in scripts/
 internal/api/        gRPC handlers, validation, long polling, error codes
+internal/worker/     worker library: concurrency, heartbeats, graceful shutdown
+internal/ledger/     Postgres ledger: expected, attempts, effects
 internal/backoff/    exponential backoff with jitter
+chaos/               the crash-proof script
 deploy/compose/      local stack
 .github/workflows/   CI: buf lint, vet, golangci-lint, govulncheck, tests on real Redis
 ```
