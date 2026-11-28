@@ -1,0 +1,17 @@
+run k8s-chaos-20261128-231831 (Kubernetes, kind: 3 nodes)
+jobs 300000, fail rate 0.01, work time 2ms, failpoints after-lease:0.00005,after-effect:0.00005,after-ack:0.00005
+chaos for 86s: worker pods force-deleted 19, server pods force-deleted 4, failpoint container restarts (surviving pods) 1
+KEDA: up to 10 worker pods
+loadgen: run=k8s-chaos-20261128-231831 enqueued=300000 retries=0 seconds=17.384 jobs_per_s=17257
+run k8s-chaos-20261128-231831
+
+  promised (acked enqueues)   300000
+  effects applied             300000
+  missing (lost jobs)         0
+  extra (never promised)      0
+  duplicate effects           0 (primary key on job id)
+  runs of jobs (attempts)     300034
+  jobs delivered more than once, deduplicated  34 (max 2 runs of one job)
+  queue: pending 0, dead 0, retried 3201, stale acks rejected 0
+
+PASS: 300000 jobs, 0 lost, 0 duplicate effects
