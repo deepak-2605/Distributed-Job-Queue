@@ -131,7 +131,14 @@ func enqueue(ctx context.Context, c jqv1.JobQueueServiceClient, queue string, ar
 					return
 				}
 				if *count == 1 {
-					fmt.Printf("job %s (duplicate: %v)\n", r.JobId, r.Duplicate)
+					switch {
+					case *idem == "":
+						fmt.Printf("job %s\n", r.JobId)
+					case r.Duplicate:
+						fmt.Printf("job %s (already created earlier with key %q)\n", r.JobId, *idem)
+					default:
+						fmt.Printf("job %s (new, key %q)\n", r.JobId, *idem)
+					}
 				}
 				if n := done.Add(1); n%50_000 == 0 {
 					fmt.Printf("enqueued %d\n", n)
