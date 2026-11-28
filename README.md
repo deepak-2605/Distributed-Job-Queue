@@ -105,6 +105,27 @@ stateless.
   retried Enqueue after a server crash returns the original job instead of
   creating a duplicate.
 
+## Crash proof result (laptop, 28 Nov 2026)
+
+1,000,000 jobs, 10 workers x 8 concurrent, 5 s leases, 1% of runs failing
+on purpose. During the 388 s run: **107 worker kills (`kill -9`), 151
+failpoint crashes, 25 worker freezes past their lease, 8 server kills.**
+
+| Check | Result |
+| --- | --- |
+| Jobs promised (acknowledged enqueues) | 1,000,000 |
+| Effects applied | 1,000,000 |
+| Lost jobs | **0** |
+| Duplicate effects | **0** |
+| Jobs delivered more than once, deduplicated by the idempotent effect | 726 |
+| Stale acks rejected by the fencing token | 111 |
+| Retries (failures + expired leases) | 12,007 |
+| Producer retries after server kills, deduplicated by idempotency key | 64 |
+| Throughput under chaos, Postgres write per job | ~2,600 jobs/s |
+| Throughput without chaos (100k jobs) | ~4,000 jobs/s |
+
+Full output: [`results/chaos-1m-2026-11-28.txt`](results/chaos-1m-2026-11-28.txt).
+
 ## Week 1 results (laptop, local Redis)
 
 | Run | Result |
@@ -134,6 +155,13 @@ deploy/compose/      local stack
 ```
 
 ## Changelog
+
+- 2026-11-28: week 2. Worker library (heartbeats, graceful shutdown, lost
+  lease handling), Postgres ledger, loadgen with idempotency keys,
+  verifier, failpoints and `chaos/local.sh`. 1M jobs under 107 worker kills,
+  151 crashes, 25 freezes and 8 server kills: 0 lost, 0 duplicate effects.
+  Found and fixed: the verifier's report query took minutes on freshly
+  loaded tables until it ran ANALYZE first.
 
 - 2026-11-27: week 1. Proto API; Redis store with seven Lua scripts; leases,
   fencing tokens, reaper, retries with backoff, dead-letter queue, delayed

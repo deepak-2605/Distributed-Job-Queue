@@ -1,0 +1,16 @@
+run chaos-1m-20261128-2200
+jobs 1000000, workers 10 x 8, lease 5s, fail rate 0.01, work time 2ms
+chaos for 388s: worker kills 107, failpoint crashes 151, worker freezes 25, server kills 8
+loadgen: run=chaos-1m-20261128-2200 enqueued=1000000 retries=64 seconds=108.319 jobs_per_s=9231
+run chaos-1m-20261128-2200
+
+  promised (acked enqueues)   1000000
+  effects applied             1000000
+  missing (lost jobs)         0
+  extra (never promised)      0
+  duplicate effects           0 (primary key on job id)
+  runs of jobs (attempts)     1000726
+  jobs delivered more than once, deduplicated  726 (max 2 runs of one job)
+  queue: pending 0, dead 0, retried 12007, stale acks rejected 111
+
+PASS: 1000000 jobs, 0 lost, 0 duplicate effects
