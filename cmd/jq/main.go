@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -39,6 +40,7 @@ commands:
   stats         show queue counts
   get ID        show one job
   requeue-dead  move dead jobs back (all, or the given ids)
+  health        exit 0 if the server reports SERVING (container health checks)
 `
 
 func main() {
@@ -67,6 +69,13 @@ func main() {
 		err = enqueue(ctx, c, *queue, args)
 	case "work":
 		err = work(ctx, c, *queue, args)
+	case "health":
+		hctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		var r *healthpb.HealthCheckResponse
+		if r, err = healthpb.NewHealthClient(conn).Check(hctx, &healthpb.HealthCheckRequest{}); err == nil && r.Status != healthpb.HealthCheckResponse_SERVING {
+			err = fmt.Errorf("server is %s", r.Status)
+		}
 	case "stats":
 		err = stats(ctx, c, *queue)
 	case "get":

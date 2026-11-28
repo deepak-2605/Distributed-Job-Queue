@@ -2,3 +2,7 @@ bin/
 .run/
 *.tmp
 .DS_Store
+deploy/terraform/**/.terraform/
+deploy/terraform/**/*.tfstate*
+deploy/terraform/**/.terraform.lock.hcl.bak
+*.tfvars
