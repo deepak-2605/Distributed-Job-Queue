@@ -24,12 +24,11 @@ import (
 	"syscall"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	jqv1 "github.com/deepak-2605/Distributed-Job-Queue/gen/jobqueue/v1"
+	"github.com/deepak-2605/Distributed-Job-Queue/internal/client"
 )
 
 const usage = `usage: jq [-addr host:port] [-queue name] <command> [flags]
@@ -52,7 +51,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	conn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := client.Dial(*addr)
 	if err != nil {
 		fail(err)
 	}

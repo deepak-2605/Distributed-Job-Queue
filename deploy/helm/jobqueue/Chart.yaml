@@ -1,0 +1,6 @@
+apiVersion: v2
+name: jobqueue
+description: Distributed job queue - stateless gRPC servers and workers, autoscaled on queue depth
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

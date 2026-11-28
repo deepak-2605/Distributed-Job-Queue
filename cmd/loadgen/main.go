@@ -22,12 +22,12 @@ import (
 	"syscall"
 	"time"
 
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
+
 	"google.golang.org/grpc/status"
 
 	jqv1 "github.com/deepak-2605/Distributed-Job-Queue/gen/jobqueue/v1"
+	"github.com/deepak-2605/Distributed-Job-Queue/internal/client"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/ledger"
 )
 
@@ -36,6 +36,7 @@ func main() {
 	run := flag.String("run", "run-"+time.Now().Format("20060102-150405"), "run name; also the queue name")
 	count := flag.Int64("count", 100_000, "jobs to enqueue")
 	conc := flag.Int("concurrency", 32, "parallel enqueue calls")
+	rate := flag.Int("rate", 0, "jobs per second; 0 means as fast as possible")
 	maxAttempts := flag.Int("max-attempts", 20, "per-job attempt limit")
 	dbURL := flag.String("db", envOr("DATABASE_URL", "postgres://jq:jq@localhost:5432/jq?sslmode=disable"), "Postgres URL")
 	runFile := flag.String("run-file", ".run/last-run", "where to write the run name for verify")
@@ -51,7 +52,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
-	conn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := client.Dial(*addr)
 	if err != nil {
 		log.Error("dial", "err", err)
 		os.Exit(1)
@@ -95,6 +96,15 @@ func main() {
 		}
 	}()
 
+	// With -rate, enqueue at a steady pace (for latency measurements)
+	// instead of as fast as possible.
+	var tokens <-chan time.Time
+	if *rate > 0 {
+		t := time.NewTicker(time.Second / time.Duration(*rate))
+		defer t.Stop()
+		tokens = t.C
+	}
+
 	var next, done, retries atomic.Int64
 	var failed atomic.Bool
 	var wg sync.WaitGroup
@@ -104,6 +114,13 @@ func main() {
 		go func() {
 			defer wg.Done()
 			for ctx.Err() == nil && !failed.Load() {
+				if tokens != nil {
+					select {
+					case <-tokens:
+					case <-ctx.Done():
+						return
+					}
+				}
 				n := next.Add(1)
 				if n > *count {
 					return

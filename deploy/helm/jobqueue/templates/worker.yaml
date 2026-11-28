@@ -1,0 +1,73 @@
+# Workers: stateless, scaled by KEDA on backlog. On SIGTERM they stop
+# leasing and finish running jobs (10 s), well inside the grace period.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels: { app: jobqueue-worker }
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.worker.replicas }}
+  {{- end }}
+  selector:
+    matchLabels: { app: jobqueue-worker }
+  template:
+    metadata:
+      labels: { app: jobqueue-worker }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9091"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/worker"]
+          args:
+            - -addr=dns:///{{ .Release.Name }}-server-headless.{{ .Release.Namespace }}.svc.cluster.local:7070
+            - -queue={{ .Values.worker.queue }}
+            - -concurrency={{ .Values.worker.concurrency }}
+            - -visibility={{ .Values.worker.visibility }}
+            - -work-time={{ .Values.worker.workTime }}
+            - -fail-rate={{ .Values.worker.failRate }}
+            - -failpoint={{ .Values.worker.failpoint }}
+            - -metrics-addr=:9091
+            - -id=$(POD_NAME)
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: DATABASE_URL
+              value: {{ .Values.databaseURL | quote }}
+          ports:
+            - { name: metrics, containerPort: 9091 }
+          livenessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+{{- if .Values.autoscaling.enabled }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Release.Name }}-worker
+spec:
+  scaleTargetRef:
+    name: {{ .Release.Name }}-worker
+  minReplicaCount: {{ .Values.autoscaling.minReplicas }}
+  maxReplicaCount: {{ .Values.autoscaling.maxReplicas }}
+  pollingInterval: {{ .Values.autoscaling.pollingInterval }}
+  cooldownPeriod: {{ .Values.autoscaling.cooldownPeriod }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 30
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ .Values.autoscaling.prometheusAddress }}
+        # Every server reports the same Redis-backed numbers; take one.
+        query: max(sum by (pod) (jq_queue_jobs{queue="{{ .Values.worker.queue }}", state=~"ready_.*|inflight"}))
+        threshold: {{ .Values.autoscaling.backlogPerWorker | quote }}
+{{- end }}

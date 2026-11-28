@@ -13,10 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-
 	jqv1 "github.com/deepak-2605/Distributed-Job-Queue/gen/jobqueue/v1"
+	"github.com/deepak-2605/Distributed-Job-Queue/internal/client"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/ledger"
 )
 
@@ -37,7 +35,7 @@ func main() {
 	}
 	ctx := context.Background()
 
-	conn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := client.Dial(*addr)
 	if err != nil {
 		fail("dial: %v", err)
 	}

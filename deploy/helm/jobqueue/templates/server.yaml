@@ -1,0 +1,80 @@
+# Stateless API servers: all state is in Redis, so any pod can be killed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-server
+  labels: { app: jobqueue-server }
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels: { app: jobqueue-server }
+  template:
+    metadata:
+      labels: { app: jobqueue-server }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      terminationGracePeriodSeconds: 20   # longer than the server's 10 s drain
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: jobqueue-server }
+      containers:
+        - name: server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/server"]
+          args:
+            - -listen=:7070
+            - -metrics-addr=:9090
+            - -redis={{ .Values.redisAddr }}
+            - -reap-interval={{ .Values.server.reapInterval }}
+          ports:
+            - { name: grpc, containerPort: 7070 }
+            - { name: metrics, containerPort: 9090 }
+          readinessProbe:
+            grpc: { port: 7070 }   # standard gRPC health service
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.server.resources | nindent 12 }}
+---
+# ClusterIP for one-off clients (CLI, loadgen) inside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-server
+spec:
+  type: {{ .Values.server.service.type }}
+  selector: { app: jobqueue-server }
+  ports:
+    - name: grpc
+      port: 7070
+      targetPort: grpc
+      {{- if eq .Values.server.service.type "NodePort" }}
+      nodePort: {{ .Values.server.service.nodePort }}
+      {{- end }}
+---
+# Headless: one DNS record per pod, so gRPC clients can round-robin across
+# all servers instead of pinning one long-lived connection to one pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-server-headless
+spec:
+  clusterIP: None
+  selector: { app: jobqueue-server }
+  ports: [{ name: grpc, port: 7070, targetPort: grpc }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-server
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: jobqueue-server }

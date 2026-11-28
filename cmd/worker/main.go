@@ -26,10 +26,8 @@ import (
 	"syscall"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-
 	jqv1 "github.com/deepak-2605/Distributed-Job-Queue/gen/jobqueue/v1"
+	"github.com/deepak-2605/Distributed-Job-Queue/internal/client"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/ledger"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/metrics"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/worker"
@@ -75,7 +73,7 @@ func main() {
 	}
 	defer pool.Close()
 
-	conn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := client.Dial(*addr)
 	if err != nil {
 		log.Error("dial", "err", err)
 		os.Exit(1)

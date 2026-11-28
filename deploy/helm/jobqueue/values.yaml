@@ -1,0 +1,41 @@
+image:
+  repository: jobqueue
+  tag: dev
+  pullPolicy: IfNotPresent
+
+# External dependencies (in kind: deploy/kind/infra.yaml).
+redisAddr: redis:6379
+databaseURL: postgres://jq:jq@postgres:5432/jq?sslmode=disable
+
+server:
+  replicas: 3
+  reapInterval: 1s
+  service:
+    type: NodePort
+    nodePort: 30070   # reachable from the host as localhost:17070 in kind
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+worker:
+  queue: default
+  replicas: 2          # used only when autoscaling is off
+  concurrency: 8
+  visibility: 30s
+  workTime: 0s         # simulated work per job
+  failRate: "0"        # fraction of runs that fail on purpose
+  failpoint: ""        # e.g. after-effect:0.0001 for crash tests
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+# KEDA scales workers on backlog per worker (ready + in-flight jobs),
+# read from Prometheus.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 10
+  backlogPerWorker: 500
+  pollingInterval: 5
+  cooldownPeriod: 30
+  prometheusAddress: http://prometheus.monitoring:9090
