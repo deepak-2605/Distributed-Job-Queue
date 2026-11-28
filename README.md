@@ -6,8 +6,9 @@ leases with fencing tokens reject stale workers, failed jobs retry with
 backoff, and exhausted jobs go to a dead-letter queue. Effects are made
 exactly-once with idempotent writes, and a verifier proves it under crashes.
 
-Status: weeks 1-2 of 5 done (core queue, gRPC API, worker library, crash
-proof, CI). Next: Kubernetes, metrics and autoscaling.
+Status: weeks 1-3 of 5 done (core queue, gRPC API, worker library, crash
+proof, CI, Kubernetes with autoscaling and metrics). Next: AWS with
+Terraform and deploy on merge.
 
 ## Quick start
 
@@ -52,6 +53,38 @@ The demo worker's "business effect" is a row in Postgres written in the same
 transaction as an attempt log, with `ON CONFLICT (job_id) DO NOTHING`, so a
 redelivered job is detected and applied once. Delivery is at-least-once;
 the effect is exactly-once because it is idempotent.
+
+### On Kubernetes (kind)
+
+Needs kind and helm (`brew install kind helm`).
+
+```
+make kind-up        # 3-node cluster: Redis, Postgres, KEDA, Prometheus, Grafana, the chart
+make k8s-chaos      # 300k jobs while worker and server pods are force-deleted
+make k8s-bench      # throughput at 1/5/10 workers, pickup latency under steady load
+make kind-down
+```
+
+Grafana (dashboard opens by default) is at http://localhost:13000, Prometheus
+at http://localhost:19090, and the API at `localhost:17070`
+(`./bin/jq -addr localhost:17070 stats`).
+
+- **Servers**: a Deployment of 3 stateless pods spread across nodes, a gRPC
+  readiness probe (standard health service), a PodDisruptionBudget, and a
+  10 s drain on SIGTERM inside a 20 s grace period.
+- **Workers**: a Deployment scaled by **KEDA** on backlog per worker (ready +
+  in-flight jobs from Prometheus, 500 per worker, 1 to 10 pods). On SIGTERM
+  they stop leasing and finish running jobs.
+- **gRPC load balancing**: gRPC holds one long-lived connection, so behind a
+  normal Service a worker would talk to one server pod forever. Workers dial
+  a headless Service (`dns:///...`) with `round_robin`, spreading calls over
+  every server pod and re-resolving as pods come and go.
+- **Redis and Postgres**: StatefulSets on persistent volumes.
+- **Image**: one distroless image with every binary, tagged with the commit.
+- **Metrics** (`internal/metrics`): RPC rate and latency, pickup latency
+  histogram, queue depth by state, retries, reaped leases, stale acks, lost
+  leases, handler time. Chart in `deploy/helm/jobqueue`, dashboard in
+  `deploy/grafana/jobqueue.json`.
 
 Other targets: `make gen` (buf lint + generate), `make lint`, `make vuln`,
 `make redis-cli`, `make psql`, `make down` / `make down-clean`. Tools run
@@ -126,6 +159,25 @@ failpoint crashes, 25 worker freezes past their lease, 8 server kills.**
 
 Full output: [`results/chaos-1m-2026-11-28.txt`](results/chaos-1m-2026-11-28.txt).
 
+## Kubernetes results (kind, 28 Nov 2026)
+
+**Pod-kill crash run:** 300,000 jobs while 19 worker pods and 4 server pods
+were force-deleted (no grace period) and KEDA scaled workers between 4 and
+10: **0 lost, 0 duplicate effects**
+([`results/k8s-chaos-300k-2026-11-28.txt`](results/k8s-chaos-300k-2026-11-28.txt)).
+
+**Benchmarks** ([`bench/results-kind-2026-11-28.md`](bench/results-kind-2026-11-28.md)),
+each job a real Postgres transaction:
+
+| Workers (8 in flight each) | Drain 100k jobs | Jobs/s |
+| --- | --- | --- |
+| 1 | 25.5 s | 3,921 |
+| 5 | 17.4 s | 5,747 |
+| 10 | 14.2 s | 7,042 |
+
+Pickup latency (runnable to leased) at a steady 1,000 jobs/s with 5
+workers: **p50 0.7 ms, p95 1.9 ms, p99 4.0 ms**.
+
 ## Week 1 results (laptop, local Redis)
 
 | Run | Result |
@@ -149,12 +201,25 @@ internal/api/        gRPC handlers, validation, long polling, error codes
 internal/worker/     worker library: concurrency, heartbeats, graceful shutdown
 internal/ledger/     Postgres ledger: expected, attempts, effects
 internal/backoff/    exponential backoff with jitter
-chaos/               the crash-proof script
+internal/metrics/    Prometheus metrics and /metrics, /healthz
+internal/client/     gRPC dialer with round-robin across server pods
+chaos/               crash-proof scripts: local.sh (processes), k8s.sh (pods)
+bench/               benchmark script and results
+results/             saved outputs of the crash-proof runs
 deploy/compose/      local stack
+deploy/kind/         kind cluster, in-cluster Redis/Postgres, Prometheus, Grafana
+deploy/helm/         Helm chart: servers, workers, KEDA ScaledObject
+deploy/grafana/      the dashboard
 .github/workflows/   CI: buf lint, vet, golangci-lint, govulncheck, tests on real Redis
 ```
 
 ## Changelog
+
+- 2026-11-28: week 3. Prometheus metrics, Grafana dashboard, one distroless
+  image, kind cluster, Helm chart, KEDA autoscaling on backlog, round-robin
+  gRPC across server pods via a headless Service, pod-kill chaos (300k jobs,
+  0 lost) and benchmarks. Found and fixed: tests in parallel packages
+  shared a Redis DB, so one package's reaper reclaimed another's leases.
 
 - 2026-11-28: week 2. Worker library (heartbeats, graceful shutdown, lost
   lease handling), Postgres ledger, loadgen with idempotency keys,
