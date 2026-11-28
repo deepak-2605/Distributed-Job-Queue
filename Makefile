@@ -59,3 +59,42 @@ chaos-smoke: build  ## a short crash run, as CI does
 
 verify:        ## verify the last loadgen run against the ledger
 	./bin/verify
+
+# ---- Kubernetes (kind) ----------------------------------------------------
+# kind calls `docker`, so put Docker Desktop's CLI on PATH for it.
+export PATH := $(dir $(DOCKER)):$(PATH)
+CLUSTER := jq
+KUBE    := kubectl --context kind-$(CLUSTER)
+HELM    := helm --kube-context kind-$(CLUSTER)
+TAG     ?= $(shell git rev-parse --short HEAD)
+
+.PHONY: kind-up kind-monitoring kind-deploy kind-down k8s-chaos k8s-bench
+
+kind-up:       ## 3-node cluster with Redis, Postgres, KEDA, Prometheus, Grafana and the chart
+	kind create cluster --config deploy/kind/cluster.yaml
+	$(KUBE) apply -f deploy/kind/infra.yaml
+	helm repo add kedacore https://kedacore.github.io/charts --force-update
+	$(HELM) upgrade --install keda kedacore/keda --version 2.21.0 -n keda --create-namespace --wait --timeout 6m
+	$(MAKE) kind-monitoring kind-deploy
+	@echo "API localhost:17070 | Grafana http://localhost:13000 | Prometheus http://localhost:19090"
+
+kind-monitoring:
+	$(KUBE) apply -f deploy/kind/monitoring.yaml
+	$(KUBE) -n monitoring create configmap grafana-dashboards --from-file=deploy/grafana/jobqueue.json \
+		--dry-run=client -o yaml | $(KUBE) apply -f -
+
+kind-deploy:   ## build the image (tagged with the commit), load it, install or upgrade the chart
+	$(DOCKER) build -t jobqueue:$(TAG) .
+	kind load docker-image jobqueue:$(TAG) --name $(CLUSTER)
+	$(KUBE) -n jq rollout status statefulset/redis --timeout=5m
+	$(KUBE) -n jq rollout status statefulset/postgres --timeout=5m
+	$(HELM) upgrade --install jq deploy/helm/jobqueue -n jq --set image.tag=$(TAG) --wait --timeout 5m
+
+kind-down:     ## delete the cluster
+	kind delete cluster --name $(CLUSTER)
+
+k8s-chaos:     ## pod-kill crash run on kind, then the verifier
+	bash chaos/k8s.sh
+
+k8s-bench:     ## throughput at 1/5/10 workers and pickup latency under steady load
+	bash bench/k8s.sh

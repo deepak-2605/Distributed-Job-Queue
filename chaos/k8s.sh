@@ -31,9 +31,11 @@ IMAGE=$($K get deploy jq-server -o jsonpath='{.spec.template.spec.containers[0].
 log "run $RUN: $JOBS jobs on queue $QUEUE, image $IMAGE"
 
 # Workers with crash points and a failure rate (a rolling restart).
+# Helm splits --set values on commas, so escape the ones in the failpoint list.
 helm --kube-context kind-jq upgrade jq deploy/helm/jobqueue -n jq --reuse-values \
-  --set-string worker.queue="$QUEUE",worker.failpoint="$FAILPOINTS",worker.failRate="$FAIL_RATE",worker.workTime="$WORK_TIME" \
-  --wait --timeout 5m >/dev/null 2>&1
+  --set-string worker.queue="$QUEUE" --set-string worker.failpoint="${FAILPOINTS//,/\\,}" \
+  --set-string worker.failRate="$FAIL_RATE" --set-string worker.workTime="$WORK_TIME" \
+  --wait --timeout 5m >"$OUT/helm.log" 2>&1 || { cat "$OUT/helm.log"; exit 1; }
 log "workers redeployed with failpoints"
 
 promq() { # instant query; prints the first value or 0
@@ -93,6 +95,6 @@ $K delete pod "lg-$RUN" "vf-$RUN" >/dev/null 2>&1 || true
 
 # Back to a clean deployment.
 helm --kube-context kind-jq upgrade jq deploy/helm/jobqueue -n jq --reuse-values \
-  --set-string worker.failpoint="",worker.failRate="0",worker.workTime="0s" >/dev/null 2>&1 || true
+  --set-string worker.failpoint="" --set-string worker.failRate="0" --set-string worker.workTime="0s" >/dev/null 2>&1 || true
 log "summary in $OUT/summary.txt"
 [ "$vphase" = Succeeded ]
