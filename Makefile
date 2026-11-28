@@ -98,3 +98,33 @@ k8s-chaos:     ## pod-kill crash run on kind, then the verifier
 
 k8s-bench:     ## throughput at 1/5/10 workers and pickup latency under steady load
 	bash bench/k8s.sh
+
+# ---- AWS (Terraform) --------------------------------------------------------
+# Needs an AWS CLI login. `aws-bootstrap` once; then per session:
+# `aws-push`, `aws-up`, run things, `aws-down`.
+AWS_REGION ?= ap-south-1
+AWS_ACCOUNT = $(shell aws sts get-caller-identity --query Account --output text)
+REGISTRY    = $(AWS_ACCOUNT).dkr.ecr.$(AWS_REGION).amazonaws.com
+TF_RUNTIME  := terraform -chdir=deploy/terraform/runtime
+
+.PHONY: aws-bootstrap aws-push aws-up aws-down aws-run
+
+aws-bootstrap: ## once: state bucket, ECR, GitHub OIDC deploy role, budget
+	terraform -chdir=deploy/terraform/bootstrap init -input=false
+	terraform -chdir=deploy/terraform/bootstrap apply -input=false -auto-approve
+
+aws-push:      ## build the ARM64 image for this commit and push it to ECR
+	aws ecr get-login-password --region $(AWS_REGION) | $(DOCKER) login --username AWS --password-stdin $(REGISTRY)
+	$(DOCKER) build --platform linux/arm64 -t $(REGISTRY)/jobqueue:$(TAG) .
+	$(DOCKER) push $(REGISTRY)/jobqueue:$(TAG)
+
+aws-up:        ## create the runtime stack running image TAG (default: this commit)
+	$(TF_RUNTIME) init -input=false -reconfigure -backend-config="bucket=jobqueue-tfstate-$(AWS_ACCOUNT)" \
+		-backend-config="key=runtime.tfstate" -backend-config="region=$(AWS_REGION)" -backend-config="use_lockfile=true"
+	$(TF_RUNTIME) apply -input=false -auto-approve -var image_tag=$(TAG)
+
+aws-down:      ## destroy the runtime stack (stops the bill)
+	$(TF_RUNTIME) destroy -input=false -auto-approve -var image_tag=$(TAG)
+
+aws-run:       ## one-off task, e.g. make aws-run ARGS="jq -addr dns:///server.jq.local:7070 stats"
+	bash deploy/aws/run.sh $(ARGS)
