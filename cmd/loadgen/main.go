@@ -33,7 +33,8 @@ import (
 
 func main() {
 	addr := flag.String("addr", envOr("JQ_ADDR", "localhost:7070"), "server address")
-	run := flag.String("run", "run-"+time.Now().Format("20060102-150405"), "run name; also the queue name")
+	run := flag.String("run", "run-"+time.Now().Format("20060102-150405"), "run name: tags the jobs and the ledger rows")
+	queue := flag.String("queue", "", "queue to enqueue to; default the run name")
 	count := flag.Int64("count", 100_000, "jobs to enqueue")
 	conc := flag.Int("concurrency", 32, "parallel enqueue calls")
 	rate := flag.Int("rate", 0, "jobs per second; 0 means as fast as possible")
@@ -41,6 +42,9 @@ func main() {
 	dbURL := flag.String("db", envOr("DATABASE_URL", "postgres://jq:jq@localhost:5432/jq?sslmode=disable"), "Postgres URL")
 	runFile := flag.String("run-file", ".run/last-run", "where to write the run name for verify")
 	flag.Parse()
+	if *queue == "" {
+		*queue = *run
+	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -127,7 +131,7 @@ func main() {
 				}
 				payload, _ := json.Marshal(map[string]any{"run": *run, "n": n})
 				req := &jqv1.EnqueueRequest{
-					Queue: *run, Payload: payload, MaxAttempts: int32(*maxAttempts),
+					Queue: *queue, Payload: payload, MaxAttempts: int32(*maxAttempts),
 					IdempotencyKey: fmt.Sprintf("%s:%d", *run, n),
 				}
 				id, r, err := enqueueWithRetry(ctx, c, req)

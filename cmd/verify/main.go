@@ -21,6 +21,7 @@ import (
 func main() {
 	addr := flag.String("addr", envOr("JQ_ADDR", "localhost:7070"), "server address")
 	run := flag.String("run", "", "run to verify; default the one in -run-file")
+	queue := flag.String("queue", "", "queue the run used; default the run name")
 	runFile := flag.String("run-file", ".run/last-run", "file loadgen wrote the run name to")
 	dbURL := flag.String("db", envOr("DATABASE_URL", "postgres://jq:jq@localhost:5432/jq?sslmode=disable"), "Postgres URL")
 	wait := flag.Duration("wait", 5*time.Minute, "how long to wait for the queue to drain")
@@ -32,6 +33,9 @@ func main() {
 			fail("no -run given and %s unreadable: %v", *runFile, err)
 		}
 		*run = strings.TrimSpace(string(b))
+	}
+	if *queue == "" {
+		*queue = *run
 	}
 	ctx := context.Background()
 
@@ -46,7 +50,7 @@ func main() {
 	var st *jqv1.QueueStatsResponse
 	deadline := time.Now().Add(*wait)
 	for {
-		st, err = c.QueueStats(ctx, &jqv1.QueueStatsRequest{Queue: *run})
+		st, err = c.QueueStats(ctx, &jqv1.QueueStatsRequest{Queue: *queue})
 		if err != nil {
 			fail("queue stats: %v", err)
 		}
@@ -91,7 +95,7 @@ func main() {
 		problems = append(problems, fmt.Sprintf("%d jobs lost", r.Missing))
 		ids, _ := ledger.MissingIDs(ctx, pool, *run, 10)
 		for _, id := range ids {
-			if j, err := c.GetJob(ctx, &jqv1.GetJobRequest{Queue: *run, JobId: id}); err == nil {
+			if j, err := c.GetJob(ctx, &jqv1.GetJobRequest{Queue: *queue, JobId: id}); err == nil {
 				fmt.Printf("  missing %s: state %s, attempts %d, last error %q\n", id, j.Job.State, j.Job.Attempts, j.Job.LastError)
 			} else {
 				fmt.Printf("  missing %s: %v\n", id, err)

@@ -36,6 +36,4 @@ autoscaling:
   minReplicas: 1
   maxReplicas: 10
   backlogPerWorker: 500
-  pollingInterval: 5
-  cooldownPeriod: 30
   prometheusAddress: http://prometheus.monitoring:9090

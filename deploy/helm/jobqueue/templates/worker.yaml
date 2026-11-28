@@ -56,8 +56,6 @@ spec:
     name: {{ .Release.Name }}-worker
   minReplicaCount: {{ .Values.autoscaling.minReplicas }}
   maxReplicaCount: {{ .Values.autoscaling.maxReplicas }}
-  pollingInterval: {{ .Values.autoscaling.pollingInterval }}
-  cooldownPeriod: {{ .Values.autoscaling.cooldownPeriod }}
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
