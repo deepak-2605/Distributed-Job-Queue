@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	jqv1 "github.com/deepak-2605/Distributed-Job-Queue/gen/jobqueue/v1"
+	"github.com/deepak-2605/Distributed-Job-Queue/internal/metrics"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/store"
 )
 
@@ -103,7 +104,11 @@ func (s *Server) Lease(ctx context.Context, req *jqv1.LeaseRequest) (*jqv1.Lease
 		}
 		if len(jobs) > 0 {
 			out := &jqv1.LeaseResponse{Jobs: make([]*jqv1.LeasedJob, len(jobs))}
+			pickup := metrics.PickupLatency.WithLabelValues(req.GetQueue())
 			for i := range jobs {
+				if !jobs[i].RunAt.IsZero() {
+					pickup.Observe(time.Since(jobs[i].RunAt).Seconds())
+				}
 				out.Jobs[i] = &jqv1.LeasedJob{
 					Job:           toProto(&jobs[i]),
 					LeaseToken:    jobs[i].Token,
@@ -282,6 +287,7 @@ func Reaper(ctx context.Context, st *store.Store, interval time.Duration, log *s
 				log.Warn("reaper", "queue", q, "err", err)
 			}
 			if n > 0 {
+				metrics.Reaped.WithLabelValues(q).Add(float64(n))
 				log.Info("reaped expired leases", "queue", q, "jobs", n)
 			}
 		}

@@ -54,7 +54,7 @@ trap cleanup EXIT
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
 start_server() {
-  "$BIN/server" -listen ":$PORT" -reap-interval 1s >>"$OUT/server.log" 2>&1 &
+  "$BIN/server" -listen ":$PORT" -metrics-addr "" -reap-interval 1s >>"$OUT/server.log" 2>&1 &
   server_pid=$!
   for _ in $(seq 1 50); do
     "$BIN/jq" -addr "$ADDR" -queue "$RUN" stats >/dev/null 2>&1 && return 0

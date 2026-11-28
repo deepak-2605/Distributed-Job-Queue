@@ -31,6 +31,7 @@ import (
 
 	jqv1 "github.com/deepak-2605/Distributed-Job-Queue/gen/jobqueue/v1"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/ledger"
+	"github.com/deepak-2605/Distributed-Job-Queue/internal/metrics"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/worker"
 )
 
@@ -50,6 +51,7 @@ func main() {
 	workTime := flag.Duration("work-time", 0, "simulated work per job")
 	failRate := flag.Float64("fail-rate", 0, "fraction of runs that return an error (nack)")
 	failpoints := flag.String("failpoint", "", "crash points, e.g. after-effect:0.001,after-ack:0.001")
+	metricsAddr := flag.String("metrics-addr", "", "HTTP address for /metrics and /healthz, e.g. :9091; empty disables")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -103,10 +105,31 @@ func main() {
 		return nil
 	}
 
+	timed := func(ctx context.Context, job *jqv1.Job) error {
+		start := time.Now()
+		err := handler(ctx, job)
+		outcome := "ok"
+		if err != nil {
+			outcome = "error"
+		}
+		metrics.HandlerDuration.WithLabelValues(*queue, outcome).Observe(time.Since(start).Seconds())
+		return err
+	}
+
 	w := worker.New(jqv1.NewJobQueueServiceClient(conn), worker.Config{
 		Queue: *queue, WorkerID: *id, Concurrency: *conc, Visibility: *vis, Log: log,
 		AfterAck: func(*jqv1.Job) { fp.maybeCrash("after-ack", log) },
-	}, handler)
+	}, timed)
+
+	if *metricsAddr != "" {
+		reg := metrics.Registry()
+		metrics.RegisterWorker(reg, *queue, func() metrics.WorkerStats {
+			s := w.Stats()
+			return metrics.WorkerStats{Acked: s.Acked, Nacked: s.Nacked, LostLeases: s.LostLeases,
+				StaleRejections: s.StaleRejections, RPCErrors: s.RPCErrors}
+		})
+		go metrics.Serve(ctx, *metricsAddr, reg, log)
+	}
 
 	log.Info("worker started", "id", *id, "queue", *queue, "concurrency", *conc, "visibility", *vis)
 	if err := w.Run(ctx); err != nil {

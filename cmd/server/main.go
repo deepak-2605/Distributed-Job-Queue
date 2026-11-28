@@ -22,6 +22,7 @@ import (
 
 	jqv1 "github.com/deepak-2605/Distributed-Job-Queue/gen/jobqueue/v1"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/api"
+	"github.com/deepak-2605/Distributed-Job-Queue/internal/metrics"
 	"github.com/deepak-2605/Distributed-Job-Queue/internal/store"
 )
 
@@ -31,6 +32,7 @@ func main() {
 	reapEvery := flag.Duration("reap-interval", time.Second, "how often to reclaim expired leases")
 	retention := flag.Duration("retention", time.Hour, "how long done jobs stay readable")
 	drain := flag.Duration("drain-timeout", 10*time.Second, "time to finish in-flight RPCs on shutdown")
+	metricsAddr := flag.String("metrics-addr", ":9090", "HTTP address for /metrics and /healthz; empty disables")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -50,8 +52,13 @@ func main() {
 		log.Error("listen", "err", err)
 		os.Exit(1)
 	}
-	gs := grpc.NewServer()
+	gs := grpc.NewServer(grpc.UnaryInterceptor(metrics.UnaryInterceptor()))
 	jqv1.RegisterJobQueueServiceServer(gs, api.New(st, log))
+	if *metricsAddr != "" {
+		reg := metrics.Registry()
+		metrics.RegisterServer(reg, st, log)
+		go metrics.Serve(ctx, *metricsAddr, reg, log)
+	}
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(gs, hs)
 	reflection.Register(gs) // lets grpcurl list and call the API
