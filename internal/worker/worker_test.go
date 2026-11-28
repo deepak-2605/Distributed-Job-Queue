@@ -35,7 +35,7 @@ func setup(t *testing.T) (jqv1.JobQueueServiceClient, string) {
 	if addr == "" {
 		t.Skip("REDIS_ADDR not set; run `make up` and `make test`")
 	}
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	rdb := redis.NewClient(&redis.Options{Addr: addr, DB: 13}) // own DB: other packages' test reapers and a running server (DB 0) sweep every queue in theirs
 	queue := "t_worker_" + uuid.NewString()[:8]
 	st := store.New(rdb, store.Config{Backoff: backoff.Policy{Base: 20 * time.Millisecond, Cap: 40 * time.Millisecond}})
 

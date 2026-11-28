@@ -31,7 +31,7 @@ func newClient(t *testing.T) (jqv1.JobQueueServiceClient, string) {
 	if addr == "" {
 		t.Skip("REDIS_ADDR not set; run `make up` and `make test`")
 	}
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	rdb := redis.NewClient(&redis.Options{Addr: addr, DB: 14}) // own DB: other packages' test reapers and a running server (DB 0) sweep every queue in theirs
 	queue := fmt.Sprintf("t_api_%s", uuid.NewString()[:8])
 	t.Cleanup(func() {
 		ctx := context.Background()

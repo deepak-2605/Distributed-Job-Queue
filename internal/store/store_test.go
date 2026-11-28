@@ -29,7 +29,7 @@ func newTestStore(t *testing.T) (*Store, string) {
 	if addr == "" {
 		t.Skip("REDIS_ADDR not set; run `make up` and `make test`")
 	}
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	rdb := redis.NewClient(&redis.Options{Addr: addr, DB: 15}) // own DB: other packages' test reapers and a running server (DB 0) sweep every queue in theirs
 	ctx := context.Background()
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		t.Fatalf("redis at %s: %v", addr, err)
