@@ -1,0 +1,102 @@
+{
+  "uid": "jobqueue",
+  "title": "Job Queue",
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "schemaVersion": 39,
+  "templating": {
+    "list": [
+      {
+        "name": "queue",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prom" },
+        "query": { "query": "label_values(jq_queue_jobs, queue)", "refId": "q" },
+        "refresh": 2,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Throughput (jobs acked per second)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "refId": "A", "expr": "max(rate(jq_queue_done_total{queue=\"$queue\"}[30s]))", "legendFormat": "acked/s" }
+      ]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Queue depth by state",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        { "refId": "A", "expr": "max by (state) (jq_queue_jobs{queue=\"$queue\"})", "legendFormat": "{{state}}" }
+      ]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Pickup latency (runnable to leased)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.5, sum by (le) (rate(jq_pickup_latency_seconds_bucket{queue=\"$queue\"}[1m])))", "legendFormat": "p50" },
+        { "refId": "B", "expr": "histogram_quantile(0.99, sum by (le) (rate(jq_pickup_latency_seconds_bucket{queue=\"$queue\"}[1m])))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Workers (pods reporting)",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 } },
+      "targets": [
+        { "refId": "A", "expr": "count(jq_worker_acked_total{queue=\"$queue\"})", "legendFormat": "workers" },
+        { "refId": "B", "expr": "count(up{app=\"jobqueue-server\"} == 1)", "legendFormat": "servers" }
+      ]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Failures: retries, reaped leases, stale acks, lost leases (per second)",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "refId": "A", "expr": "max(rate(jq_queue_retried_total{queue=\"$queue\"}[1m]))", "legendFormat": "retried" },
+        { "refId": "B", "expr": "sum(rate(jq_reaped_total{queue=\"$queue\"}[1m]))", "legendFormat": "reaped" },
+        { "refId": "C", "expr": "max(rate(jq_queue_stale_rejected_total{queue=\"$queue\"}[1m]))", "legendFormat": "stale rejected" },
+        { "refId": "D", "expr": "sum(rate(jq_worker_lost_leases_total{queue=\"$queue\"}[1m]))", "legendFormat": "lost leases" }
+      ]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "RPCs by method and code (per second)",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (method, code) (rate(jq_rpc_total[1m]))", "legendFormat": "{{method}} {{code}}" }
+      ]
+    },
+    {
+      "id": 7, "type": "stat", "title": "Dead jobs",
+      "gridPos": { "x": 0, "y": 24, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [ { "refId": "A", "expr": "max(jq_queue_jobs{queue=\"$queue\", state=\"dead\"})" } ]
+    },
+    {
+      "id": 8, "type": "stat", "title": "Jobs done (total)",
+      "gridPos": { "x": 6, "y": 24, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [ { "refId": "A", "expr": "max(jq_queue_done_total{queue=\"$queue\"})" } ]
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "Handler time p99",
+      "gridPos": { "x": 12, "y": 24, "w": 12, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.99, sum by (le) (rate(jq_worker_handler_seconds_bucket{queue=\"$queue\"}[1m])))", "legendFormat": "p99" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+.git
+.github
+.run
+bin
+results
+deploy
+chaos
+*.md
