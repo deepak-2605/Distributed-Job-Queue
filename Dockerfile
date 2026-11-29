@@ -14,4 +14,6 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/ /usr/local/bin/
 USER nonroot:nonroot
 EXPOSE 7070 9090 9091
-ENTRYPOINT ["/usr/local/bin/server"]
+# CMD, not ENTRYPOINT: ECS task "command" replaces CMD only, so with an
+# ENTRYPOINT every task would run the server with the real command as args.
+CMD ["/usr/local/bin/server"]
