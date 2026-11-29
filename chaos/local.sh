@@ -74,8 +74,10 @@ start_worker() {
   worker_pids[$i]=$!
 }
 
-pending() {
-  "$BIN/jq" -addr "$ADDR" -queue "$RUN" stats 2>/dev/null | awk '
+pending() { # jobs not yet done; a huge number while stats are unavailable (Redis down)
+  local out
+  out=$("$BIN/jq" -addr "$ADDR" -queue "$RUN" stats 2>/dev/null) || { echo 999999999; return; }
+  echo "$out" | awk '
     /ready/    { gsub(",", ""); s += $3 + $5 + $7 }
     /delayed/  { s += $2 }
     /inflight/ { s += $2 }

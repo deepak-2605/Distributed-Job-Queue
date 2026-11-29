@@ -1,0 +1,17 @@
+run redis-crash-162109
+redis was killed with kill -9 (docker kill -s KILL) at 16:21:23 and restarted at 16:21:25; it then replayed a ~1.1 GB AOF (1.6M keys from earlier runs) before serving again
+jobs 200000, workers 6 x 8, lease 5s, fail rate 0, work time 0
+chaos for 198s: worker kills 0, failpoint crashes 0, worker freezes 0, server kills 0
+time=2026-11-29T16:23:08.366+05:30 level=INFO msg="loadgen done" run=redis-crash-162109 enqueued=200000 retries=416 seconds=118.856 jobs_per_s=1682
+run redis-crash-162109
+
+  promised (acked enqueues)   200000
+  effects applied             200000
+  missing (lost jobs)         0
+  extra (never promised)      0
+  duplicate effects           0 (primary key on job id)
+  runs of jobs (attempts)     200035
+  jobs delivered more than once, deduplicated  35 (max 2 runs of one job)
+  queue: pending 0, dead 0, retried 35, stale acks rejected 0
+
+PASS: 200000 jobs, 0 lost, 0 duplicate effects

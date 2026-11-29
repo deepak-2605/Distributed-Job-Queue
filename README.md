@@ -6,9 +6,32 @@ leases with fencing tokens reject stale workers, failed jobs retry with
 backoff, and exhausted jobs go to a dead-letter queue. Effects are made
 exactly-once with idempotent writes, and a verifier proves it under crashes.
 
-Status: weeks 1-4 of 5 done (core queue, gRPC API, worker library, crash
-proof, CI, Kubernetes with autoscaling and metrics, AWS with Terraform and
-deploy on merge). Next: design doc and v1.0.0.
+[![ci](https://github.com/deepak-2605/Distributed-Job-Queue/actions/workflows/ci.yml/badge.svg)](https://github.com/deepak-2605/Distributed-Job-Queue/actions/workflows/ci.yml)
+
+**Proven under failure:**
+
+| Run | Failures caused during the run | Lost | Duplicate effects |
+| --- | --- | --- | --- |
+| 1,000,000 jobs, laptop | 107 worker `kill -9`, 151 injected crashes, 25 frozen (zombie) workers, 8 server kills | **0** | **0** |
+| 300,000 jobs, Kubernetes (kind) | 19 worker and 4 server pods force-deleted while KEDA scaled 4-10 workers | **0** | **0** |
+| 200,000 jobs, laptop | Redis `kill -9` mid-run (~30 s outage) | **0** | **0** |
+| 300,000 jobs, AWS ECS Fargate | deployed by CI on merge; a broken release auto-rolled back | **0** | **0** |
+
+Throughput 7,000 jobs/s at 10 workers on kind with a Postgres write per
+job; pickup latency p99 4 ms at 1,000 jobs/s. How it works, every failure
+mode and the limits: [**docs/design.md**](docs/design.md).
+
+```mermaid
+flowchart LR
+  P[Producers] -- Enqueue --> S[API servers xN<br/>stateless gRPC + reaper]
+  W[Workers xN] -- Lease / Extend / Ack / Nack --> S
+  S -- Lua scripts --> R[(Redis)]
+  W -- idempotent effect --> PG[(Postgres)]
+```
+
+**Stack:** Go, gRPC/protobuf (buf), Redis + Lua, PostgreSQL, Prometheus,
+Grafana, Docker, Kubernetes (kind), Helm, KEDA, Terraform, AWS (ECS
+Fargate, ElastiCache, RDS, ECR, IAM, Cloud Map), GitHub Actions with OIDC.
 
 ## Quick start
 
@@ -252,16 +275,22 @@ internal/backoff/    exponential backoff with jitter
 internal/metrics/    Prometheus metrics and /metrics, /healthz
 internal/client/     gRPC dialer with round-robin across server pods
 chaos/               crash-proof scripts: local.sh (processes), k8s.sh (pods)
+docs/design.md       guarantees, mechanisms, failure analysis, limits
 bench/               benchmark script and results
 results/             saved outputs of the crash-proof runs
 deploy/compose/      local stack
 deploy/kind/         kind cluster, in-cluster Redis/Postgres, Prometheus, Grafana
 deploy/helm/         Helm chart: servers, workers, KEDA ScaledObject
 deploy/grafana/      the dashboard
+deploy/terraform/    AWS: bootstrap (once) and runtime (per session)
+deploy/aws/          ECS deploy and one-off task scripts
 .github/workflows/   CI: buf lint, vet, golangci-lint, govulncheck, tests on real Redis
 ```
 
 ## Changelog
+
+- 2026-11-29: v1.0.0. Design doc with the full failure analysis; Redis
+  `kill -9` run (200k jobs, 0 lost, 416 producer retries deduplicated).
 
 - 2026-11-29: week 4. Terraform (bootstrap + runtime), ECS Fargate on ARM64
   with ElastiCache and RDS, deploy on merge via GitHub OIDC, circuit-breaker
