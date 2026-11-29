@@ -1,0 +1,12 @@
+ECS deployment circuit breaker test (AWS ap-south-1, 2026-11-29)
+
+10:29:17 UTC  update-service server -> jobqueue-server:4 (deliberately broken: -reap-interval=not-a-duration, exits at startup)
+service events, newest first:
+  2026-11-29T16:02:58.978000+05:30	(service server) has reached a steady state.
+  2026-11-29T16:02:58.977000+05:30	(service server) (deployment ecs-svc/3156817381989962081) deployment completed.
+  2026-11-29T16:01:28.308000+05:30	(service server) has started 1 tasks: (task 92fe564728664c69a4a7ce5dff6d3f1d).
+  2026-11-29T16:01:27.668000+05:30	(service server) stopped 2 pending tasks.
+  2026-11-29T16:01:24.326000+05:30	(service server) rolling back to deployment ecs-svc/3156817381989962081.
+  2026-11-29T16:01:24.325000+05:30	(service server) (deployment ecs-svc/5654990880246567146) deployment failed: tasks failed to start.
+
+result: rolled back to jobqueue-server:3 (image c0d6d32, deployed by GitHub Actions via OIDC); 2 tasks running throughout

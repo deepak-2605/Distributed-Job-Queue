@@ -6,9 +6,9 @@ leases with fencing tokens reject stale workers, failed jobs retry with
 backoff, and exhausted jobs go to a dead-letter queue. Effects are made
 exactly-once with idempotent writes, and a verifier proves it under crashes.
 
-Status: weeks 1-3 of 5 done (core queue, gRPC API, worker library, crash
-proof, CI, Kubernetes with autoscaling and metrics). Next: AWS with
-Terraform and deploy on merge.
+Status: weeks 1-4 of 5 done (core queue, gRPC API, worker library, crash
+proof, CI, Kubernetes with autoscaling and metrics, AWS with Terraform and
+deploy on merge). Next: design doc and v1.0.0.
 
 ## Quick start
 
@@ -90,6 +90,39 @@ Other targets: `make gen` (buf lint + generate), `make lint`, `make vuln`,
 `make redis-cli`, `make psql`, `make down` / `make down-clean`. Tools run
 through `go run` at pinned versions, so nothing needs installing.
 
+### On AWS (Terraform + ECS Fargate)
+
+Needs an AWS CLI login and Terraform.
+
+```
+make aws-bootstrap  # once: state bucket, ECR, GitHub OIDC deploy role, budget
+make aws-push       # build the ARM64 image for this commit, push to ECR
+make aws-up         # VPC, ElastiCache Redis, RDS Postgres, ECS services (~10 min)
+make aws-run ARGS="loadgen -addr dns:///server.jq.local:7070 -queue default -run r1 -count 300000"
+make aws-run ARGS="verify -addr dns:///server.jq.local:7070 -queue default -run r1 -wait 20m"
+make aws-down       # destroy the runtime stack; bootstrap stays (cents a month)
+```
+
+- **Two Terraform layers.** `deploy/terraform/bootstrap` is created once and
+  is nearly free; `deploy/terraform/runtime` is created per session and
+  destroyed after, with state in S3 (native S3 locking).
+- **Runtime**: a VPC with public subnets and **no NAT gateway** (tasks get
+  public IPs, no security group allows inbound from outside), ElastiCache
+  Redis, RDS Postgres with the password in Secrets Manager (injected as
+  `PGPASSWORD`), ECS Fargate on **ARM64/Graviton**: a server service with a
+  container health check (`jq health`, since the image is distroless) and a
+  worker service. Cloud Map DNS gives one A record per server task, so
+  workers round-robin across servers as on Kubernetes.
+- **Deploy on merge** (`.github/workflows/deploy.yml`): after CI passes on
+  `main`, an ARM runner builds the image once, tags it with the commit,
+  pushes it to ECR and rolls it out (servers, then workers). AWS access is
+  **GitHub OIDC**: short-lived credentials for a role only this repo's
+  `main` branch can assume; no AWS keys in GitHub. The **ECS deployment
+  circuit breaker** rolls back a release whose tasks never get healthy, and
+  the job fails if that happens. When the stack is down, the image is still
+  pushed and the deploy is skipped.
+- **Cost**: about $0.10-0.12 an hour while the runtime stack is up.
+
 ## API
 
 `proto/jobqueue/v1/jobqueue.proto`: Enqueue, Lease (long-polling),
@@ -159,6 +192,21 @@ failpoint crashes, 25 worker freezes past their lease, 8 server kills.**
 
 Full output: [`results/chaos-1m-2026-11-28.txt`](results/chaos-1m-2026-11-28.txt).
 
+## AWS results (ap-south-1, 29 Nov 2026)
+
+- **300,000 jobs on ECS Fargate** (2 servers + 3 workers at 0.25 vCPU,
+  ElastiCache `cache.t4g.micro`, RDS `db.t4g.micro`): **0 lost, 0 duplicate
+  effects**. loadgen enqueued at 10.6k jobs/s from a Fargate task; the queue
+  drained in about 2.7 minutes end to end
+  ([`results/aws-300k-2026-11-29.txt`](results/aws-300k-2026-11-29.txt)).
+- **Deploy on merge**: a push to `main` passed CI, then GitHub Actions
+  signed in through OIDC, built and pushed the image, and rolled commit
+  `c0d6d32` out to both services.
+- **Automatic rollback**: a deliberately broken server release (exits at
+  startup) was rolled back by the ECS circuit breaker in about 4 minutes,
+  with 2 healthy server tasks running throughout
+  ([`results/aws-rollback-2026-11-29.txt`](results/aws-rollback-2026-11-29.txt)).
+
 ## Kubernetes results (kind, 28 Nov 2026)
 
 **Pod-kill crash run:** 300,000 jobs while 19 worker pods and 4 server pods
@@ -214,6 +262,13 @@ deploy/grafana/      the dashboard
 ```
 
 ## Changelog
+
+- 2026-11-29: week 4. Terraform (bootstrap + runtime), ECS Fargate on ARM64
+  with ElastiCache and RDS, deploy on merge via GitHub OIDC, circuit-breaker
+  rollback. 300k jobs on AWS, 0 lost. Found and fixed: ECS's command
+  overrides CMD but not ENTRYPOINT, so every task first ran the server;
+  and GitHub's OIDC subject used immutable ids (found via CloudTrail), so
+  the deploy role's trust policy first refused it.
 
 - 2026-11-28: week 3. Prometheus metrics, Grafana dashboard, one distroless
   image, kind cluster, Helm chart, KEDA autoscaling on backlog, round-robin
