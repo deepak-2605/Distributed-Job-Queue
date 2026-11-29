@@ -1,0 +1,76 @@
+name: deploy
+
+# Continuous deployment: after CI passes on main, build the image once,
+# tagged with the commit, push it to ECR, and roll it out to ECS. The same
+# image is what CI tested; nothing is rebuilt per environment.
+#
+# AWS access is through GitHub OIDC: the job gets short-lived credentials for
+# a role that only this repo's main branch can assume. No AWS keys are
+# stored in GitHub.
+#
+# The ECS stack only exists during test sessions (Terraform runtime layer);
+# when it is down, the image is still pushed and the deploy step is skipped.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write # for the OIDC token
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  ROLE_ARN: arn:aws:iam::648358187496:role/jobqueue-github-deploy
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04-arm # the ECS tasks run on ARM64 (Graviton)
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: build and push the image (once, tagged with the commit)
+        run: |
+          TAG=$(git rev-parse --short HEAD)
+          IMAGE=${{ steps.ecr.outputs.registry }}/jobqueue:$TAG
+          if aws ecr describe-images --repository-name jobqueue --image-ids imageTag=$TAG >/dev/null 2>&1; then
+            echo "image $TAG already in ECR"
+          else
+            docker build -t "$IMAGE" .
+            docker push "$IMAGE"
+          fi
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: is the runtime stack up?
+        id: stack
+        run: |
+          status=$(aws ecs describe-services --cluster jobqueue --services server \
+            --query 'services[0].status' --output text 2>/dev/null || true)
+          if [ "$status" = ACTIVE ]; then
+            echo "up=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::ECS stack is down; image pushed, deploy skipped"
+          fi
+
+      - name: deploy to ECS (servers, then workers; fails if rolled back)
+        if: steps.stack.outputs.up == 'true'
+        run: bash deploy/aws/deploy.sh "$IMAGE"

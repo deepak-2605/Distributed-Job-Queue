@@ -42,12 +42,18 @@ for svc in "${services[@]}"; do
 done
 aws ecs wait services-stable --cluster "$CLUSTER" --services "${services[@]}"
 
-# A circuit-breaker rollback also ends "stable", but on the old revision.
+# "Stable" only means running == desired. Wait for each rollout to finish:
+# COMPLETED, or FAILED when the circuit breaker gave up and rolled back
+# (which leaves the service on the old revision).
 fail=0
 for i in "${!services[@]}"; do
   svc=${services[$i]}
-  read -r td state <<<"$(aws ecs describe-services --cluster "$CLUSTER" --services "$svc" \
-    --query 'services[0].deployments[?status==`PRIMARY`]|[0].[taskDefinition,rolloutState]' --output text)"
+  for _ in $(seq 1 60); do
+    read -r td state <<<"$(aws ecs describe-services --cluster "$CLUSTER" --services "$svc" \
+      --query 'services[0].deployments[?status==`PRIMARY`]|[0].[taskDefinition,rolloutState]' --output text)"
+    [ "$state" != IN_PROGRESS ] && break
+    sleep 10
+  done
   if [ "$td" != "${targets[$i]}" ] || [ "$state" != COMPLETED ]; then
     echo "::error::$svc did not deploy: running $td ($state); the circuit breaker rolled back"
     fail=1
