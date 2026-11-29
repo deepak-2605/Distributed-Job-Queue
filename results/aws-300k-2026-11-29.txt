@@ -1,0 +1,14 @@
+run aws-300k-20261129-1539 (AWS ap-south-1: ECS Fargate ARM64, 2 servers + 3 workers at 0.25 vCPU / 0.5 GB, ElastiCache cache.t4g.micro, RDS db.t4g.micro)
+loadgen (Fargate task): enqueued=300000 retries=0 seconds=28.198 jobs_per_s=10639
+drain: loadgen started 10:10:11 UTC, verifier saw the queue drained and finished by 10:12:53 UTC (about 2.7 min end to end, ~1,900 jobs/s with a Postgres write per job)
+run aws-300k-20261129-1539
+  promised (acked enqueues)   300000
+  effects applied             300000
+  missing (lost jobs)         0
+  extra (never promised)      0
+  duplicate effects           0 (primary key on job id)
+  runs of jobs (attempts)     300000
+  jobs delivered more than once, deduplicated  0 (max 1 runs of one job)
+  queue: pending 0, dead 0, retried 0, stale acks rejected 0
+PASS: 300000 jobs, 0 lost, 0 duplicate effects
+[15:42:53] verify exited 0

@@ -31,6 +31,12 @@ variable "github_repo" {
   description = "owner/name of the repository allowed to deploy"
 }
 
+variable "github_repo_ids" {
+  type        = string
+  default     = "deepak-2605@108828387/Distributed-Job-Queue@1474650480"
+  description = "the same repository as owner@id/repo@id, as GitHub's OIDC subject sends it"
+}
+
 variable "budget_usd" {
   type    = number
   default = 10
@@ -111,11 +117,16 @@ data "aws_iam_policy_document" "github_trust" {
       variable = "token.actions.githubusercontent.com:aud"
       values   = ["sts.amazonaws.com"]
     }
-    # Only workflows running on this repo's main branch.
+    # Only workflows running on this repo's main branch. GitHub may send the
+    # subject with immutable owner/repo ids ("owner@id/repo@id"); those
+    # survive renames and can't be claimed by a new repo with the same name.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:ref:refs/heads/main"]
+      values = compact([
+        "repo:${var.github_repo}:ref:refs/heads/main",
+        var.github_repo_ids == "" ? "" : "repo:${var.github_repo_ids}:ref:refs/heads/main",
+      ])
     }
   }
 }
